@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Dead Man's Cave — Prototype</title>
+<style>
+  :root{
+    --hud-bg: rgba(0,0,0,0.45);
+    --panel: rgba(20,20,20,0.9);
+    --accent: #ff4d4d;
+  }
+  html,body{height:100%;margin:0;font-family:Inter,Segoe UI,Roboto,Arial;}
+  body{background:#111;display:flex;align-items:center;justify-content:center;overflow:hidden;color:#eee}
+  #gameWrapper{position:relative;width:1000px;height:600px;border-radius:12px;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,0.7);background:linear-gradient(180deg,#0b2a13,#0b1a1f);}
+  canvas{display:block;background:#08120c;width:1000px;height:600px;}
+  /* HUD */
+  #hud{position:absolute;left:16px;top:12px;z-index:30;display:flex;flex-direction:column;gap:8px}
+  .barRow{display:flex;align-items:center;gap:8px}
+  .label{font-size:13px;color:#ddd;opacity:0.9}
+  .bar{width:260px;height:16px;border:2px solid rgba(255,255,255,0.08);background:rgba(255,255,255,0.05);border-radius:6px;overflow:hidden}
+  .fill{height:100%;background:linear-gradient(90deg,#ff5959,#ff924d);width:100%}
+  .fill.st{background:linear-gradient(90deg,#4ddb7d,#2fd88c)}
+  #infoPanel{position:absolute;right:16px;top:12px;background:var(--hud-bg);padding:10px;border-radius:8px;font-size:13px;z-index:30}
+  /* Controls on-screen (mobile) */
+  #controls{position:absolute;left:18px;bottom:18px;z-index:30;display:flex;gap:8px}
+  .dBtn{width:56px;height:56px;background:rgba(255,255,255,0.06);border-radius:12px;display:flex;align-items:center;justify-content:center;color:#fff;user-select:none;font-weight:700}
+  #shootBtn{position:absolute;right:18px;bottom:18px;width:72px;height:72px;border-radius:18px;background:rgba(255,50,50,0.12);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;z-index:30}
+  /* Craft modal */
+  #panelCraft{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:420px;background:var(--panel);padding:14px;border-radius:10px;display:none;z-index:60}
+  #panelCraft h3{margin:0 0 8px 0}
+  .row{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px dashed rgba(255,255,255,0.03)}
+  button.small{padding:8px 10px;border-radius:6px;border:0;background:#2b2b2b;color:#fff}
+  #topTitle{position:absolute;left:50%;transform:translateX(-50%);top:12px;color:#fff;font-weight:700;font-size:18px;z-index:30}
+  /* tooltip small */
+  #tips{position:absolute;left:50%;bottom:6px;transform:translateX(-50%);font-size:12px;color:#bbb;opacity:0.9}
+</style>
+</head>
+<body>
+
+<div id="gameWrapper">
+  <canvas id="gameCanvas" width="1000" height="600"></canvas>
+
+  <div id="topTitle">Dead Man's Cave — Prototype</div>
+
+  <!-- HUD -->
+  <div id="hud">
+    <div class="barRow">
+      <div class="label">HP</div>
+      <div class="bar"><div id="hpFill" class="fill" style="width:100%"></div></div>
+      <div id="hpText" class="label">100</div>
+    </div>
+    <div class="barRow">
+      <div class="label">ST</div>
+      <div class="bar"><div id="stFill" class="fill st" style="width:100%"></div></div>
+      <div id="stText" class="label">100</div>
+    </div>
+    <div class="barRow">
+      <div class="label">Weapon</div>
+      <div class="bar"><div id="durFill" class="fill" style="width:100%"></div></div>
+      <div id="durText" class="label">20/20</div>
+    </div>
+  </div>
+
+  <div id="infoPanel">
+    <div>Ammo: <span id="ammo">30</span> / <span id="mag">30</span></div>
+    <div>Kills: <span id="kills">0</span></div>
+    <div>Materials: <span id="mats">0</span></div>
+    <div style="margin-top:8px;display:flex;gap:6px">
+      <button id="openCraft" class="small">Craft/Repair</button>
+      <button id="spawnWave" class="small">Spawn Wave</button>
+    </div>
+  </div>
+
+  <!-- Mobile controls -->
+  <div id="controls">
+    <div class="dBtn" id="btnLeft">◀</div>
+    <div class="dBtn" id="btnUp">▲</div>
+    <div class="dBtn" id="btnDown">▼</div>
+    <div class="dBtn" id="btnRight">▶</div>
+  </div>
+  <div id="shootBtn">FIRE</div>
+
+  <div id="panelCraft">
+    <h3>Craft & Repair</h3>
+    <div class="row">
+      <div>Repair weapon (cost 5 mats)</div>
+      <div><button id="repairBtn" class="small">Repair</button></div>
+    </div>
+    <div class="row">
+      <div>Craft ammo pack (cost 3 mats)</div>
+      <div><button id="craftAmmo" class="small">Craft</button></div>
+    </div>
+    <div style="text-align:right;margin-top:10px">
+      <button id="closeCraft" class="small">Close</button>
+    </div>
+  </div>
+
+  <div id="tips">WASD to move • Mouse to aim • Click or FIRE to shoot • SPACE to sprint</div>
+</div>
+
+<script>
+/* ===========================
+   Game constants & state
+   =========================== */
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+const W = canvas.width, H = canvas.height;
+let state = {
+  player: { x: W/2, y: H/2, r: 14, speed: 2.6, hp: 100, st: 100, maxSt:100 },
+  weapon: { ammo: 30, mag: 30, damage: 25, durability: 20, maxDur:20, kills:0 },
+  bullets: [],
+  enemies: [],
+  pickups: [],
+  mats: 0,
+  keys: {},
+  mouse: { x: W/2, y: H/2, down:false },
+  lastShot: 0,
+  dt: 0,
+  lastTime: performance.now()
+};
+
+/* ===========================
+   Helpers
+   =========================== */
+function clamp(v,a,b){ return Math.max(a,Math.min(b,v)); }
+function distance(a,b){ return Math.hypot(a.x-b.x,a.y-b.y); }
+function rand(min,max){ return Math.random()*(max-min)+min; }
+
+/* ===========================
+   Input
+   =========================== */
+window.addEventListener('keydown', e => state.keys[e.key.toLowerCase()] = true);
+window.addEventListener('keyup', e => state.keys[e.key.toLowerCase()] = false);
+canvas.addEventListener('mousemove', e => {
+  const rect = canvas.getBoundingClientRect();
+  state.mouse.x = (e.clientX - rect.left) * (canvas.width/rect.width);
+  state.mouse.y = (e.clientY - rect.top) * (canvas.height/rect.height);
+});
+canvas.addEventListener('mousedown', e => state.mouse.down = true);
+canvas.addEventListener('mouseup', e => state.mouse.down = false);
+
+/* Mobile buttons */
+['btnLeft','btnRight','btnUp','btnDown','shootBtn'].forEach(id=>{
+  const el = document.getElementById(id);
+  if(!el) return;
+  el.addEventListener('touchstart', ev => { ev.preventDefault(); if(id==='shootBtn') state.mouse.down=true; else buttonTouch(id,true); });
+  el.addEventListener('touchend', ev => { ev.preventDefault(); if(id==='shootBtn') state.mouse.down=false; else buttonTouch(id,false); });
+});
+function buttonTouch(id, pressed){
+  if(id==='btnLeft') state.keys['arrowleft'] = pressed;
+  if(id==='btnRight') state.keys['arrowright'] = pressed;
+  if(id==='btnUp') state.keys['arrowup'] = pressed;
+  if(id==='btnDown') state.keys['arrowdown'] = pressed;
+}
+
+/* UI buttons */
+document.getElementById('openCraft').onclick = () => document.getElementById('panelCraft').style.display = 'block';
+document.getElementById('closeCraft').onclick = () => document.getElementById('panelCraft').style.display = 'none';
+document.getElementById('repairBtn').onclick = () => {
+  if(state.mats >= 5){
+    state.mats -= 5;
+    state.weapon.durability = state.weapon.maxDur;
+    updateUI();
+    alert('Weapon repaired to full durability.');
+  } else alert('Not enough materials.');
+};
+document.getElementById('craftAmmo').onclick = () => {
+  if(state.mats >= 3){
+    state.mats -= 3;
+    state.weapon.ammo = Math.min(state.weapon.mag, state.weapon.ammo + 15);
+    updateUI();
+    alert('Crafted ammo +15');
+  } else alert('Not enough materials.');
+};
+document.getElementById('spawnWave').onclick = spawnWave;
+
+/* ===========================
+   Entities: Enemy & Pickup
+   =========================== */
+function spawnEnemy(x,y,type='grunt'){
+  const e = {
+    x: x || rand(80,W-80),
+    y: y || rand(80,H-80),
+    r: type==='grunt'?16:22,
+    hp: type==='grunt'?50:120,
+    speed: type==='grunt'?1.0:0.7,
+    type, alive:true, targetTimer:0
+  };
+  state.enemies.push(e);
+}
+
+function spawnPickup(x,y){
+  // materials pickup
+  state.pickups.push({x,y,r:8,kind:'mat'});
+}
+
+/* spawn some pickups and enemies to start */
+for(let i=0;i<6;i++) spawnEnemy();
+for(let i=0;i<4;i++) spawnPickup(rand(60,W-60), rand(60,H-60));
+
+function spawnWave(){
+  for(let i=0;i<6;i++) spawnEnemy(Math.random()<0.5?40:W-40, rand(40,H-40));
+}
+
+/* ===========================
+   Shooting & Bullets
+   =========================== */
+function shootBullet(){
+  const now = performance.now();
+  if(now - state.lastShot < 120) return; // fire rate
+  if(state.weapon.ammo <= 0) { /* click empty */ return; }
+  if(state.weapon.durability <= 0) { alert('Weapon broken! Repair to use.'); return; }
+
+  // direction from player to mouse
+  const px = state.player.x, py = state.player.y;
+  const dx = state.mouse.x - px, dy = state.mouse.y - py;
+  const len = Math.hypot(dx,dy) || 1;
+  const speed = 9;
+  const vx = (dx/len)*speed, vy = (dy/len)*speed;
+
+  state.bullets.push({x:px, y:py, vx, vy, life: 1200});
+  state.weapon.ammo--;
+  state.lastShot = now;
+}
+
+/* ===========================
+   Update & Collision
+   =========================== */
+function update(dt){
+  state.dt = dt;
+
+  // movement
+  let mvx=0,mvy=0;
+  if(state.keys['a'] || state.keys['arrowleft']) mvx -= 1;
+  if(state.keys['d'] || state.keys['arrowright']) mvx += 1;
+  if(state.keys['w'] || state.keys['arrowup']) mvy -= 1;
+  if(state.keys['s'] || state.keys['arrowdown']) mvy += 1;
+
+  // sprint if holding space and has stamina
+  const sprint = state.keys[' '] || state.keys['space'] || state.keys['spacebar'];
+  const speedMul = (sprint && state.player.st > 5) ? 1.9 : 1.0;
+  if(sprint && (mvx!==0 || mvy!==0)) {
+    state.player.st = clamp(state.player.st - 20*dt/1000, 0, state.player.maxSt);
+  } else {
+    state.player.st = clamp(state.player.st + 10*dt/1000, 0, state.player.maxSt);
+  }
+
+  // normalize movement
+  if(mvx!==0 || mvy!==0){
+    const len = Math.hypot(mvx,mvy) || 1;
+    state.player.x += (mvx/len) * state.player.speed * speedMul * dt/16.6;
+    state.player.y += (mvy/len) * state.player.speed * speedMul * dt/16.6;
+  }
+
+  // keep inside canvas
+  state.player.x = clamp(state.player.x, 20, W-20);
+  state.player.y = clamp(state.player.y, 20, H-20);
+
+  // auto shooting if mouse down
+  if(state.mouse.down) shootBullet();
+
+  // bullets
+  for(let i=state.bullets.length-1;i>=0;i--){
+    const b = state.bullets[i];
+    b.x += b.vx * dt/16.6;
+    b.y += b.vy * dt/16.6;
+    b.life -= dt;
+    if(b.x<0||b.x>W||b.y<0||b.y>H||b.life<=0){ state.bullets.splice(i,1); continue; }
+
+    // check collision with enemies
+    for(let j=0;j<state.enemies.length;j++){
+      const e = state.enemies[j];
+      if(!e.alive) continue;
+      const d = Math.hypot(b.x-e.x,b.y-e.y);
+      if(d < e.r + 3){
+        e.hp -= state.weapon.damage;
+        // small chance to drop material
+        if(Math.random() < 0.12){
+          spawnPickup(e.x + rand(-12,12), e.y + rand(-12,12));
+        }
+        if(e.hp <= 0){
+          e.alive = false;
+          state.weapon.kills++;
+          document.getElementById('kills').innerText = state.weapon.kills;
+          state.mats += 0; // material on death handled by pickup chance
+          // degrade weapon on kill
+          state.weapon.durability--;
+          if(state.weapon.durability <= 0){
+            // broken
+            state.weapon.durability = 0;
+            alert('Your weapon has broken! Use Repair to fix it.');
+          }
+        }
+        state.bullets.splice(i,1);
+        break;
+      }
+    }
+  }
+
+  // enemies movement & attack
+  for(let i=0;i<state.enemies.length;i++){
+    const e = state.enemies[i];
+    if(!e.alive) continue;
+    // simple AI: move toward player unless very close
+    const dx = state.player.x - e.x, dy = state.player.y - e.y;
+    const dist = Math.hypot(dx,dy) || 1;
+    const nx = dx/dist, ny = dy/dist;
+    e.x += nx * e.speed * dt/16.6;
+    e.y += ny * e.speed * dt/16.6;
+
+    // attack player if close
+    if(dist < e.r + state.player.r + 6 && (performance.now() - (e.targetTimer||0)) > 600){
+      e.targetTimer = performance.now();
+      state.player.hp = clamp(state.player.hp - 12, 0, 100);
+      if(state.player.hp <= 0){
+        // game over
+        alert('You died. Reload to play again.');
+        // freeze game by stopping updates
+        running = false;
+      }
+    }
+  }
+
+  // pickups collision
+  for(let i=state.pickups.length-1;i>=0;i--){
+    const p = state.pickups[i];
+    const d = Math.hypot(state.player.x-p.x, state.player.y-p.y);
+    if(d < state.player.r + p.r + 4){
+      if(p.kind==='mat') state.mats++;
+      state.pickups.splice(i,1);
+    }
+  }
+
+  updateUI();
+}
+
+/* ===========================
+   Render
+   =========================== */
+function drawBackground(){
+  // subtle grid + trees placeholders
+  ctx.fillStyle = '#07140d';
+  ctx.fillRect(0,0,W,H);
+
+  // draw distant shapes to feel like forest
+  for(let i=0;i<12;i++){
+    ctx.fillStyle = `rgba(8,40,22,${0.03 + (i%3)*0.02})`;
+    const tx = (i*83)%W;
+    ctx.fillRect(tx+10, 20 + (i%5)*30, 30, H - 40);
+  }
+}
+
+function drawPlayer(){
+  // direction marker
+  const dx = state.mouse.x - state.player.x, dy = state.mouse.y - state.player.y;
+  const ang = Math.atan2(dy,dx);
+
+  // shadow
+  ctx.beginPath();
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.ellipse(state.player.x, state.player.y+14, state.player.r+6, state.player.r/2, 0, 0, Math.PI*2);
+  ctx.fill();
+
+  // body
+  ctx.save();
+  ctx.translate(state.player.x, state.player.y);
+  ctx.rotate(ang);
+  ctx.fillStyle = '#2d7cff';
+  roundRect(ctx, -12, -12, 24, 24, 6, true, false);
+  // gun
+  ctx.fillStyle = '#2b2b2b';
+  ctx.fillRect(6, -6, 16, 10);
+  ctx.restore();
+}
+
+function drawEnemies(){
+  for(const e of state.enemies){
+    if(!e.alive) continue;
+    // body
+    ctx.fillStyle = '#ff944d';
+    roundRect(ctx, e.x - e.r, e.y - e.r, e.r*2, e.r*2, 6, true, false);
+    // hp bar
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(e.x - e.r, e.y - e.r - 8, e.r*2, 5);
+    const w = clamp((e.hp / (e.type==='grunt'?50:120)) * e.r*2, 0, e.r*2);
+    ctx.fillStyle = '#4ddb7d';
+    ctx.fillRect(e.x - e.r, e.y - e.r - 8, w, 5);
+  }
+}
+
+function drawBullets(){
+  ctx.fillStyle = '#ffd86b';
+  for(const b of state.bullets){
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, 3, 0, Math.PI*2);
+    ctx.fill();
+  }
+}
+
+function drawPickups(){
+  for(const p of state.pickups){
+    if(p.kind==='mat'){
+      ctx.fillStyle = '#c1a86a';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI*2);
+      ctx.fill();
+      ctx.fillStyle = '#000';
+      ctx.font = '10px sans-serif';
+      ctx.fillText('M', p.x-4, p.y+3);
+    }
+  }
+}
+
+function render(){
+  ctx.clearRect(0,0,W,H);
+  drawBackground();
+  drawPickups();
+  drawEnemies();
+  drawPlayer();
+  drawBullets();
+  // debug pointer
+  ctx.fillStyle = 'rgba(255,255,255,0.06)';
+  ctx.beginPath();
+  ctx.arc(state.mouse.x, state.mouse.y, 6, 0, Math.PI*2);
+  ctx.fill();
+}
+
+/* small utility to draw rounded rects */
+function roundRect(ctx, x, y, w, h, r, fill, stroke){
+  if (r === undefined) r = 5;
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y,     x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x,     y + h, r);
+  ctx.arcTo(x,     y + h, x,     y,     r);
+  ctx.arcTo(x,     y,     x + w, y,     r);
+  ctx.closePath();
+  if(fill) ctx.fill();
+  if(stroke) ctx.stroke();
+}
+
+/* ===========================
+   UI update
+   =========================== */
+function updateUI(){
+  document.getElementById('hpFill').style.width = (state.player.hp) + '%';
+  document.getElementById('hpText').innerText = Math.round(state.player.hp);
+  document.getElementById('stFill').style.width = (state.player.st) + '%';
+  document.getElementById('stText').innerText = Math.round(state.player.st);
+  document.getElementById('durFill').style.width = (state.weapon.durability / state.weapon.maxDur * 100) + '%';
+  document.getElementById('durText').innerText = `${state.weapon.durability}/${state.weapon.maxDur}`;
+  document.getElementById('ammo').innerText = state.weapon.ammo;
+  document.getElementById('mag').innerText = state.weapon.mag;
+  document.getElementById('kills').innerText = state.weapon.kills;
+  document.getElementById('mats').innerText = state.mats;
+}
+
+/* ===========================
+   Main loop
+   =========================== */
+let running = true;
+function loop(now){
+  if(!running) return;
+  const dt = now - state.lastTime;
+  state.lastTime = now;
+  update(dt);
+  render();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+/* ===========================
+   Utility: reload and sprint keys
+   =========================== */
+window.addEventListener('keydown', e=>{
+  if(e.key === 'r'){ // reload (fast)
+    state.weapon.ammo = state.weapon.mag;
+    updateUI();
+  }
+  if(e.code === 'Space') state.keys[' '] = true;
+});
+window.addEventListener('keyup', e=>{
+  if(e.code === 'Space') state.keys[' '] = false;
+});
+
+/* ===========================
+   Auto spawn more enemies occasionally
+   =========================== */
+setInterval(()=>{
+  if(Math.random() < 0.7) spawnEnemy();
+  if(Math.random() < 0.15) spawnPickup(rand(60,W-60), rand(60,H-60));
+}, 2200);
+
+/* ===========================
+   Initial UI
+   =========================== */
+updateUI();
+
+/* ===========================
+   Notes & Next Steps:
+   - Add sprites/sound effects.
+   - Add weapon switching, crafting UI expansion.
+   - Add inventory and persistent save.
+   - Add better enemy types (ranged, boss).
+   - Add repair kits, crafting materials variety (rubber, cloth, plastic).
+   =========================== */
+</script>
+</body>
+</html>
